@@ -3,7 +3,7 @@ import SurveyForm from "@/components/SurveyForm";
 import ContractCodeEntry from "@/components/ContractCodeEntry";
 import { loadSurveyConfig } from "@/lib/survey-store";
 import { getEffectiveEndAt, isSurveyClosed } from "@/lib/survey-utils";
-import { isPersonalizedSurvey, resolveSurveyCompany, resolveSurveyTarget } from "@/lib/target-store";
+import { isContractCodeEnabled, isPersonalizedSurvey, resolveSurveyCompany, resolveSurveyTarget } from "@/lib/target-store";
 
 // Firestore에서 설문을 읽으므로 매 요청마다 최신 상태를 반영
 export const dynamic = "force-dynamic";
@@ -22,6 +22,18 @@ export default async function SurveyPage({ params, searchParams }: Props) {
   }
 
   const needsContractCode = isPersonalizedSurvey(config) && !searchParams.t;
+  if (needsContractCode && !isContractCodeEnabled(config)) {
+    return (
+      <main className="page-shell">
+        <section className="survey-card target-access-error">
+          <div className="badge">{config.agency}</div>
+          <h1 className="title">개별 링크로 접속해 주세요</h1>
+          <p className="subtitle">이 설문은 안내 메일에 있는 귀사의 개별 링크로만 응답할 수 있습니다.</p>
+          <p className="target-access-help">링크를 찾을 수 없으면 조사 담당자에게 문의해 주십시오.</p>
+        </section>
+      </main>
+    );
+  }
   const resolvedTarget = isPersonalizedSurvey(config) && searchParams.t
     ? await resolveSurveyTarget(config.id, searchParams.t)
     : null;

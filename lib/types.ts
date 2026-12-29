@@ -144,14 +144,18 @@ export type PersonalizationFieldConfig = {
 export type PersonalizationExcelSchema = {
   sheetName: string;
   headerRow: number;
+  /** 연결하지 않은 식별 열은 빈 문자열. 계약ID는 번호를 자동 생성하고, 과제번호는 계약ID와 같은 값을 쓴다 */
   keyColumns: {
     contractId: string;
     projectId: string;
     companyName: string;
     companyId?: string;
+    /** 구버전 행 조건: 이 열의 값이 "조사대상"인 행만 등록. rowFilter가 있으면 쓰지 않는다 */
     targetStatus?: string;
     expiresAt?: string;
   };
+  /** 등록할 행 조건: 원본 엑셀의 header 열 값이 value와 같은 행만 등록 */
+  rowFilter?: { header: string; value: string };
 };
 
 /** 설문 안에 배치하는 조사대상 맞춤정보 확인·정정 블록 */
@@ -194,6 +198,8 @@ export type SurveyConfig = {
     enabled: boolean;
     /** 확인표 머리글·응답 엑셀 열 이름에 쓰는 문구. 비우면 기존 문구(KEITI 보유 정보) */
     heldInfoLabel?: string;
+    /** true면 계약ID 입력 화면을 끄고 개별 링크(?t=)로만 응답을 받는다. 기본 false */
+    contractCodeDisabled?: boolean;
     /** 설문 제작 화면에서 관리하는 맞춤정보 표시 블록 */
     blocks?: PersonalizationBlock[];
     /** 편집 화면에서 불러온 실제 엑셀 구조와 식별 열 연결 */

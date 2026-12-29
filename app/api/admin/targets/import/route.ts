@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { guardAdmin } from "@/lib/admin-auth";
 import { isFirebaseConfigured } from "@/lib/firebase-admin";
 import { loadSurveyConfig } from "@/lib/survey-store";
-import { isPersonalizedSurvey, issueSurveyTargets, type SurveyTargetInput } from "@/lib/target-store";
+import { isContractCodeEnabled, isPersonalizedSurvey, issueSurveyTargets, type IssuedSurveyTarget, type SurveyTargetInput } from "@/lib/target-store";
 import { styleTargetSheet, TARGET_TEMPLATE_HEADERS } from "@/lib/target-excel";
 import { getPersonalizationBlocks, visibleBlockFields } from "@/lib/personalization";
 import { cellText as dynamicCellText, detectExcelTable, normalizeExcelHeader } from "@/lib/target-excel-reader";
@@ -51,11 +51,11 @@ export async function POST(request: Request) {
       );
     }
     if (config.personalization?.excelSchema) {
-      return importDynamicTargets(workbook, config, surveyId, baseUrl);
+      return await importDynamicTargets(workbook, config, surveyId, baseUrl);
     }
     const detected = findTargetTable(workbook);
     if (!detected) {
-      return jsonError("조사대상 표를 찾지 못했습니다. 계약ID·과제번호·기술실시기업 열을 확인해 주세요.", 400);
+      return jsonError("조사대상 표를 찾지 못했습니다. 계약ID·과제번호·기업명 열이 없는 명단은 설문 편집 화면에서 ‘엑셀 열 불러오기’로 열을 연결하고 저장한 뒤 올려 주세요.", 400);
     }
     const { sheet, headerMap, headerRowNumber, targetStatusColumn } = detected;
 
@@ -135,27 +135,23 @@ export async function POST(request: Request) {
 
     if (inputs.length === 0) return jsonError("등록할 조사대상 행이 없습니다.", 400);
 
-    const issued = await issueSurveyTargets(surveyId, inputs, baseUrl);
+    const contractCode = isContractCodeEnabled(config);
+    const issued = await issueSurveyTargets(surveyId, inputs, baseUrl, { contractCode });
     const output = new ExcelJS.Workbook();
     output.creator = "TURAS Survey";
     const outSheet = output.addWorksheet("개별설문링크", { views: [{ state: "frozen", ySplit: 1 }] });
-    outSheet.addRow([...TARGET_TEMPLATE_HEADERS, "기업 안내 코드(계약ID)", "조사대상ID", "기업 맞춤형 설문링크", "계약별 바로가기", "처리결과"]);
+    outSheet.addRow([...TARGET_TEMPLATE_HEADERS, ...issuedHeaders(contractCode)]);
     issued.forEach((item, index) => {
       outSheet.addRow([
         ...TARGET_TEMPLATE_HEADERS.map((header) => sourceRows[index][header]),
-        item.contractId,
-        item.targetId,
-        item.link,
-        item.directLink,
+        ...issuedCells(item, contractCode),
         warningFlags[index] ? "등록 완료(표시정보 일부 없음)" : "등록 완료"
       ]);
     });
     styleTargetSheet(outSheet);
-    outSheet.getColumn(TARGET_TEMPLATE_HEADERS.length + 1).width = 24;
-    outSheet.getColumn(TARGET_TEMPLATE_HEADERS.length + 2).width = 36;
-    outSheet.getColumn(TARGET_TEMPLATE_HEADERS.length + 3).width = 70;
-    outSheet.getColumn(TARGET_TEMPLATE_HEADERS.length + 4).width = 70;
-    outSheet.getColumn(TARGET_TEMPLATE_HEADERS.length + 5).width = 24;
+    (contractCode ? [24, 36, 70, 70, 24] : [36, 70, 24]).forEach((width, index) => {
+      outSheet.getColumn(TARGET_TEMPLATE_HEADERS.length + 1 + index).width = width;
+    });
 
     const buffer = await output.xlsx.writeBuffer();
     const filename = `${surveyId}_기업과제별_설문링크_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -197,24 +193,42 @@ async function importDynamicTargets(workbook: ExcelJS.Workbook, config: SurveyCo
     return column ? dynamicCellText(row.getCell(column).value) : "";
   };
   for (const [name, label] of [[schema.keyColumns.contractId, "계약ID"], [schema.keyColumns.projectId, "과제번호"], [schema.keyColumns.companyName, "기업명"]] as const) {
-    if (!name || !fieldByKey.has(name)) return jsonError(`${label} 식별 열 연결을 설문 편집기에서 지정해 주세요.`, 400);
+    if (name && !fieldByKey.has(name)) return jsonError(`${label} 식별 열 연결을 설문 편집기에서 다시 지정해 주세요.`, 400);
   }
+  const { rowFilter, keyColumns } = schema;
+  const filterColumn = rowFilter ? actualByHeader.get(normalizeExcelHeader(rowFilter.header)) : undefined;
+  if (rowFilter && !filterColumn) {
+    return jsonError(`등록할 행 조건에 지정한 "${rowFilter.header}" 열이 엑셀에 없습니다.`, 400);
+  }
+  const generatedIds = new Map<string, number>();
 
   const inputs: SurveyTargetInput[] = [];
   const outputRows: Array<Array<string | number | null>> = [];
   let skippedCount = 0;
   for (let rowNumber = detected.headerRow + 1; rowNumber <= detected.sheet.rowCount; rowNumber += 1) {
     const row = detected.sheet.getRow(rowNumber);
-    const contractId = readKey(row, schema.keyColumns.contractId);
-    const projectId = readKey(row, schema.keyColumns.projectId);
-    const companyName = readKey(row, schema.keyColumns.companyName);
-    if (!contractId && !projectId && !companyName) continue;
-    const status = readKey(row, schema.keyColumns.targetStatus);
-    if (schema.keyColumns.targetStatus && status && status !== "조사대상") { skippedCount += 1; continue; }
-    if (!contractId || !projectId || !companyName) {
-      return jsonError(`${detected.sheet.name} 시트 ${rowNumber}행의 계약ID·과제번호·기업명 값을 확인해 주세요.`, 400);
+    const values = allFields.map((field) => readKey(row, field.key));
+    if (values.every((value) => !value)) continue;
+    const linkedKeys = [
+      [keyColumns.contractId, "계약ID"], [keyColumns.projectId, "과제번호"], [keyColumns.companyName, "기업명"]
+    ].filter(([key]) => key);
+    if (rowFilter && filterColumn) {
+      if (dynamicCellText(row.getCell(filterColumn).value) !== rowFilter.value.trim()) { skippedCount += 1; continue; }
+    } else {
+      if (linkedKeys.length > 0 && linkedKeys.every(([key]) => !readKey(row, key))) continue;
+      const status = readKey(row, keyColumns.targetStatus);
+      if (keyColumns.targetStatus && status && status !== "조사대상") { skippedCount += 1; continue; }
     }
-    const companyId = readKey(row, schema.keyColumns.companyId) || stableId("COMP", companyName);
+    // 연결한 열의 값이 빈 행은 자료 오류로 보고 멈춘다. 연결하지 않은 식별값만 자동으로 채운다.
+    const blank = linkedKeys.filter(([key]) => !readKey(row, key))
+      .map(([key, label]) => `${label}(${fieldByKey.get(key)?.sourceHeader})`);
+    if (blank.length) {
+      return jsonError(`${detected.sheet.name} 시트 ${rowNumber}행에 값이 없습니다: ${blank.join(", ")}`, 400);
+    }
+    const contractId = readKey(row, keyColumns.contractId) || generateContractId(values, generatedIds);
+    const projectId = readKey(row, keyColumns.projectId) || contractId;
+    const companyName = readKey(row, keyColumns.companyName);
+    const companyId = readKey(row, keyColumns.companyId) || stableId("COMP", companyName || contractId);
     const sourceData: Record<string, string | number | null> = {};
     allFields.forEach((field) => {
       const column = actualByHeader.get(normalizeExcelHeader(field.sourceHeader));
@@ -245,12 +259,20 @@ async function importDynamicTargets(workbook: ExcelJS.Workbook, config: SurveyCo
     });
     outputRows.push(detected.columns.map((column) => dynamicCellText(row.getCell(column.column).value)));
   }
-  if (!inputs.length) return jsonError("등록할 조사대상 행이 없습니다.", 400);
-  const issued = await issueSurveyTargets(surveyId, inputs, baseUrl);
+  if (!inputs.length) {
+    return jsonError(
+      rowFilter
+        ? `"${rowFilter.header}" 열의 값이 "${rowFilter.value}"인 행이 없습니다.`
+        : "등록할 조사대상 행이 없습니다.",
+      400
+    );
+  }
+  const contractCode = isContractCodeEnabled(config);
+  const issued = await issueSurveyTargets(surveyId, inputs, baseUrl, { contractCode });
   const output = new ExcelJS.Workbook();
   const outSheet = output.addWorksheet("개별설문링크", { views: [{ state: "frozen", ySplit: 1 }] });
-  outSheet.addRow([...detected.columns.map((column) => column.sourceHeader), "기업 안내 코드(계약ID)", "조사대상ID", "기업 맞춤형 설문링크", "계약별 바로가기", "처리결과"]);
-  issued.forEach((item, index) => outSheet.addRow([...outputRows[index], item.contractId, item.targetId, item.link, item.directLink, "등록 완료"]));
+  outSheet.addRow([...detected.columns.map((column) => column.sourceHeader), ...issuedHeaders(contractCode)]);
+  issued.forEach((item, index) => outSheet.addRow([...outputRows[index], ...issuedCells(item, contractCode), "등록 완료"]));
   styleTargetSheet(outSheet);
   const buffer = await output.xlsx.writeBuffer();
   return new NextResponse(buffer as ArrayBuffer, {
@@ -260,6 +282,28 @@ async function importDynamicTargets(workbook: ExcelJS.Workbook, config: SurveyCo
       "Cache-Control": "no-store", "X-Imported-Count": String(issued.length), "X-Skipped-Count": String(skippedCount)
     }
   });
+}
+
+/** 결과 엑셀의 링크 열. 계약ID 입력 화면을 끈 설문은 쓸 수 없는 코드·기업 링크를 빼고 개별 링크만 준다. */
+function issuedHeaders(contractCode: boolean): string[] {
+  return contractCode
+    ? ["기업 안내 코드(계약ID)", "조사대상ID", "기업 맞춤형 설문링크", "계약별 바로가기", "처리결과"]
+    : ["조사대상ID", "개별 설문링크", "처리결과"];
+}
+
+function issuedCells(item: IssuedSurveyTarget, contractCode: boolean): string[] {
+  return contractCode ? [item.contractId, item.targetId, item.link, item.directLink] : [item.targetId, item.directLink];
+}
+
+/**
+ * 계약ID로 쓸 열이 없는 명단의 번호. 행 순서가 아니라 행 내용으로 만들어,
+ * 행을 추가·정렬한 뒤 다시 올려도 이미 받은 응답이 다른 기업에 붙지 않게 한다.
+ */
+function generateContractId(values: string[], used: Map<string, number>): string {
+  const base = stableId("AUTO", JSON.stringify([...values].sort()));
+  const count = (used.get(base) || 0) + 1;
+  used.set(base, count);
+  return count > 1 ? `${base}-${count}` : base;
 }
 
 function readHeaderMap(sheet: ExcelJS.Worksheet, rowNumber: number): Map<HeaderName, number> {

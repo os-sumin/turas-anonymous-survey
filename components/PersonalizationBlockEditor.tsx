@@ -39,7 +39,7 @@ const SOURCES: PersonalizationSource[] = ["company", "contract"];
 type LoadedSchema = {
   sheetName: string;
   headerRow: number;
-  columns: Array<{ key: string; sourceHeader: string }>;
+  columns: Array<{ key: string; sourceHeader: string; values?: Array<{ value: string; count: number }> }>;
   suggested: PersonalizationExcelSchema["keyColumns"];
 };
 
@@ -50,11 +50,14 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [loadingSchema, setLoadingSchema] = useState(false);
   const [pendingSchema, setPendingSchema] = useState<LoadedSchema | null>(null);
+  const [loadedColumns, setLoadedColumns] = useState<LoadedSchema["columns"]>([]);
   const [selectedSchemaKeys, setSelectedSchemaKeys] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setPreviewTarget(exampleTarget(survey.id));
     setPreviewStatus("작성예시 데이터로 미리보기 중입니다.");
+    setLoadedColumns([]);
+    setPendingSchema(null);
   }, [survey.id]);
 
   function updateBlock(blockId: string, patch: Partial<PersonalizationBlock>) {
@@ -112,7 +115,11 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
   function moveFieldToSource(block: PersonalizationBlock, fieldIndex: number, source: PersonalizationSource) {
     if (source === block.source) return;
     const field = block.fields[fieldIndex];
-    const next = blocks.map((item) => item.id === block.id
+    // 옮겨 갈 블록이 없으면 만들어서 옮긴다(항목이 사라지지 않게)
+    const base = blocks.some((item) => item.source === source)
+      ? blocks
+      : [...blocks, { ...makePersonalizationBlock(source, survey), fields: [] }];
+    const next = base.map((item) => item.id === block.id
       ? { ...item, fields: item.fields.filter((_, index) => index !== fieldIndex) }
       : item.source === source ? { ...item, fields: [...item.fields, field] } : item);
     onChange(next);
@@ -154,16 +161,11 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
   function applySelectedSchema() {
     const result = pendingSchema;
     if (!result) return;
-    const requiredEntries = [
-      [result.suggested.contractId, "계약ID"],
-      [result.suggested.projectId, "과제번호"],
-      [result.suggested.companyName, "기업명"]
-    ] as const;
-    const missingRequired = requiredEntries.filter(([key]) => !key || !selectedSchemaKeys.has(key)).map(([, label]) => label);
-    if (missingRequired.length) {
-      onNotify(`필수 열을 선택해 주세요: ${missingRequired.join(", ")}`);
+    if (selectedSchemaKeys.size === 0) {
+      onNotify("목록에 넣을 열을 하나 이상 선택해 주세요.");
       return;
     }
+    const previousSchema = survey.personalization?.excelSchema;
       const existing = new Map<string, { field: PersonalizationBlock["fields"][number]; source: PersonalizationSource }>();
       blocks.forEach((block) => block.fields.forEach((field) => {
         if (field.sourceHeader) existing.set(normalizeHeader(field.sourceHeader), { field, source: block.source });
@@ -189,12 +191,29 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
       const nextBlocks = SOURCES.map((source) => {
         const current = blocks.find((block) => block.source === source) || makePersonalizationBlock(source, survey);
         return { ...current, fields: bySource[source] };
-      });
+      }).filter((block) => block.fields.length > 0);
+      const nextKeys = new Set(resolvedKeys.values());
+      // 화면에서 바꿔 둔 연결은 열이 남아 있는 한 유지하고, 나머지만 자동으로 연결한다
+      const keyColumns = Object.fromEntries(Object.entries(result.suggested).map(([name, key]) => {
+        const chosen = previousSchema?.keyColumns[name as keyof PersonalizationExcelSchema["keyColumns"]];
+        if (chosen && nextKeys.has(chosen)) return [name, chosen];
+        // 이미 불러왔던 열인데 연결을 꺼 두었으면 그대로 둔다
+        const suggestedHeader = result.columns.find((column) => column.key === key)?.sourceHeader;
+        if (previousSchema && !chosen && suggestedHeader && existing.has(normalizeHeader(suggestedHeader))) return [name, ""];
+        return [name, (key && resolvedKeys.get(key)) || ""];
+      })) as PersonalizationExcelSchema["keyColumns"];
+      keyColumns.targetStatus = "";
+      const statusHeader = result.columns.find((column) => column.key === result.suggested.targetStatus)?.sourceHeader;
+      const keptFilter = previousSchema?.rowFilter && result.columns.some(
+        (column) => normalizeHeader(column.sourceHeader) === normalizeHeader(previousSchema.rowFilter!.header)
+      ) ? previousSchema.rowFilter : undefined;
       onSchemaChange({
         sheetName: result.sheetName,
         headerRow: result.headerRow,
-        keyColumns: Object.fromEntries(Object.entries(result.suggested).map(([name, key]) => [name, key ? resolvedKeys.get(key) || key : ""])) as PersonalizationExcelSchema["keyColumns"]
+        keyColumns,
+        rowFilter: keptFilter || (statusHeader ? { header: statusHeader, value: "조사대상" } : undefined)
       }, nextBlocks);
+      setLoadedColumns(result.columns);
       setPendingSchema(null);
       onNotify(`선택한 열 ${selectedSchemaKeys.size}개를 맞춤정보 목록에 연결했습니다.`);
   }
@@ -205,7 +224,23 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
     onSchemaChange({ ...schema, keyColumns: { ...schema.keyColumns, [name]: value } }, blocks);
   }
 
+  function updateRowFilter(rowFilter?: PersonalizationExcelSchema["rowFilter"]) {
+    const schema = survey.personalization?.excelSchema;
+    if (!schema) return;
+    onSchemaChange({ ...schema, keyColumns: { ...schema.keyColumns, targetStatus: "" }, rowFilter }, blocks);
+  }
+
   const dynamicFields = blocks.flatMap((block) => block.fields.filter((field) => field.sourceHeader));
+
+  const savedSchema = survey.personalization?.excelSchema;
+  const legacyStatusHeader = dynamicFields.find((field) => field.key === savedSchema?.keyColumns.targetStatus)?.sourceHeader;
+  const rowFilter = savedSchema?.rowFilter || (legacyStatusHeader ? { header: legacyStatusHeader, value: "조사대상" } : undefined);
+  const filterHeaders = Array.from(new Set([
+    ...(loadedColumns.length ? loadedColumns : dynamicFields).map((column) => String(column.sourceHeader)),
+    ...(rowFilter ? [rowFilter.header] : [])
+  ]));
+  const filterValues = loadedColumns.find((column) => column.sourceHeader === rowFilter?.header)?.values;
+  const filterCount = filterValues ? filterValues.find((item) => item.value === rowFilter?.value.trim())?.count || 0 : null;
 
   async function loadUploadedPreview() {
     setLoadingPreview(true);
@@ -263,21 +298,20 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
             </div>
             <div>
               <button className="builder-btn secondary small" type="button" onClick={() => {
-                const required = new Set([pendingSchema.suggested.contractId, pendingSchema.suggested.projectId, pendingSchema.suggested.companyName].filter(Boolean));
-                setSelectedSchemaKeys(required);
-              }}>필수 열만</button>
+                const linked = new Set([pendingSchema.suggested.contractId, pendingSchema.suggested.projectId, pendingSchema.suggested.companyName].filter(Boolean));
+                setSelectedSchemaKeys(linked);
+              }}>자동 연결된 열만</button>
               <button className="builder-btn secondary small" type="button" onClick={() => setSelectedSchemaKeys(new Set(pendingSchema.columns.map((column) => column.key)))}>전체 선택</button>
             </div>
           </div>
           <div className="personalization-column-picker-list">
             {pendingSchema.columns.map((column) => {
-              const required = [pendingSchema.suggested.contractId, pendingSchema.suggested.projectId, pendingSchema.suggested.companyName].includes(column.key);
+              const linked = [pendingSchema.suggested.contractId, pendingSchema.suggested.projectId, pendingSchema.suggested.companyName].includes(column.key);
               return (
-                <label key={column.key} className={required ? "is-required" : ""}>
+                <label key={column.key} className={linked ? "is-required" : ""}>
                   <input
                     type="checkbox"
                     checked={selectedSchemaKeys.has(column.key)}
-                    disabled={required}
                     onChange={(event) => setSelectedSchemaKeys((current) => {
                       const next = new Set(current);
                       if (event.target.checked) next.add(column.key); else next.delete(column.key);
@@ -285,7 +319,7 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
                     })}
                   />
                   <span>{column.sourceHeader}</span>
-                  {required && <em>필수</em>}
+                  {linked && <em>자동 연결</em>}
                 </label>
               );
             })}
@@ -304,20 +338,55 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
           <span>{survey.personalization.excelSchema.sheetName} 시트 · {survey.personalization.excelSchema.headerRow}행이 열 이름</span>
           <div className="personalization-schema-grid">
             {([
-              ["contractId", "계약ID (필수)"],
-              ["projectId", "과제번호 (필수)"],
-              ["companyName", "기업명 (필수)"],
-              ["companyId", "기업ID (선택)"],
-              ["targetStatus", "조사대상 여부 (선택)"],
-              ["expiresAt", "링크 만료일 (선택)"]
-            ] as const).map(([name, label]) => (
+              ["contractId", "계약ID", "연결 안 함 (번호 자동 생성)"],
+              ["projectId", "과제번호", "연결 안 함 (계약ID와 같은 값)"],
+              ["companyName", "기업명", "연결 안 함"],
+              ["companyId", "기업ID (선택)", "연결 안 함"],
+              ["expiresAt", "링크 만료일 (선택)", "연결 안 함"]
+            ] as const).map(([name, label, emptyLabel]) => (
               <label key={name}>{label}
                 <select value={survey.personalization!.excelSchema!.keyColumns[name] || ""} onChange={(event) => updateKeyColumn(name, event.target.value)}>
-                  <option value="">연결 안 함</option>
+                  <option value="">{emptyLabel}</option>
                   {dynamicFields.map((field) => <option value={field.key} key={`${name}-${field.key}`}>{field.sourceHeader}</option>)}
                 </select>
               </label>
             ))}
+          </div>
+          <div className="personalization-row-filter">
+            <strong>등록할 행</strong>
+            <label>열
+              <select
+                aria-label="등록할 행 조건 열"
+                value={rowFilter?.header || ""}
+                onChange={(event) => updateRowFilter(event.target.value ? { header: event.target.value, value: "" } : undefined)}
+              >
+                <option value="">조건 없음 (모든 행 등록)</option>
+                {filterHeaders.map((header) => <option value={header} key={header}>{header}</option>)}
+              </select>
+            </label>
+            {rowFilter && (
+              <label>값
+                <input
+                  aria-label="등록할 행 조건 값"
+                  list="personalization-row-filter-values"
+                  value={rowFilter.value}
+                  placeholder="예: 대상"
+                  onChange={(event) => updateRowFilter({ header: rowFilter.header, value: event.target.value })}
+                />
+                <datalist id="personalization-row-filter-values">
+                  {filterValues?.map((item) => <option value={item.value} key={item.value}>{`${item.value} (${item.count}행)`}</option>)}
+                </datalist>
+              </label>
+            )}
+            {rowFilter && (
+              <span>
+                {!rowFilter.value.trim()
+                  ? "이 값과 똑같은 행만 등록합니다."
+                  : filterCount === null
+                    ? `「${rowFilter.header}」 값이 「${rowFilter.value.trim()}」인 행만 등록합니다.`
+                    : `「${rowFilter.header}」 값이 「${rowFilter.value.trim()}」인 ${filterCount}행만 등록합니다.`}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -491,7 +560,7 @@ function normalizeHeader(value: string): string {
 }
 
 function inferSource(header: string): PersonalizationSource {
-  return /(기업명|기술실시기업|사업자|대표자|소재지|기업규모|업종|기업id)/i.test(header) ? "company" : "contract";
+  return /(기업명|실시기업|사업자|대표자|소재지|기업규모|업종|기업id)/i.test(header) ? "company" : "contract";
 }
 
 function BlockPreview({ survey, block, target }: { survey: SurveyConfig; block: PersonalizationBlock; target: SurveyTarget }) {

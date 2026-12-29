@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type ExcelJS from "exceljs";
+import type { PersonalizationExcelSchema } from "./types";
 
 export type DetectedExcelColumn = {
   key: string;
@@ -52,7 +53,8 @@ export function detectExcelTable(workbook: ExcelJS.Workbook): DetectedExcelTable
       const normalized = new Set(headers.map((item) => normalizeExcelHeader(item.header)));
       const identityHits = ["계약id", "계약번호", "과제번호", "과제id", "기술실시기업", "기업명"]
         .filter((name) => normalized.has(normalizeExcelHeader(name))).length;
-      const score = headers.length + identityHits * 20 + (sheet.name === "최종계약목록" ? 10 : 0);
+      const fallbackHits = ["관리번호", "실시기업"].filter((name) => normalized.has(name)).length;
+      const score = headers.length + identityHits * 20 + fallbackHits * 10 + (sheet.name === "최종계약목록" ? 10 : 0);
       if (score <= bestScore) continue;
       const used = new Map<string, number>();
       const columns = headers.map(({ header, column }) => {
@@ -66,6 +68,38 @@ export function detectExcelTable(workbook: ExcelJS.Workbook): DetectedExcelTable
     }
   }
   return best;
+}
+
+/** 식별 열 자동 연결. 계약ID·과제번호·기업명 열이 없으면 관리번호·실시기업 열로 대신한다. */
+export function suggestKeyColumns(columns: DetectedExcelColumn[]): PersonalizationExcelSchema["keyColumns"] {
+  const first = (...groups: string[][]) => groups.map((names) => suggestKeyColumn(columns, names)).find(Boolean) || "";
+  return {
+    contractId: first(["계약ID", "계약번호"], ["관리번호"]),
+    projectId: first(["과제번호", "과제ID"], ["관리번호"]),
+    companyName: first(["기술실시기업", "기업명"], ["실시기업"]),
+    companyId: first(["기업ID", "기업관리ID"]),
+    targetStatus: first(["조사대상 여부"]),
+    expiresAt: first(["링크만료일시"])
+  };
+}
+
+const MAX_LISTED_VALUES = 20;
+
+/** 등록할 행 조건을 고를 때 보여 줄 열별 값과 행 수. 값 종류가 많은 열은 제외한다. */
+export function listColumnValues(table: DetectedExcelTable): Record<string, Array<{ value: string; count: number }>> {
+  const result: Record<string, Array<{ value: string; count: number }>> = {};
+  for (const column of table.columns) {
+    const counts = new Map<string, number>();
+    for (let row = table.headerRow + 1; row <= table.sheet.rowCount; row += 1) {
+      const value = cellText(table.sheet.getRow(row).getCell(column.column).value);
+      if (value) counts.set(value, (counts.get(value) || 0) + 1);
+      if (counts.size > MAX_LISTED_VALUES) break;
+    }
+    if (counts.size > 0 && counts.size <= MAX_LISTED_VALUES) {
+      result[column.key] = [...counts].map(([value, count]) => ({ value, count }));
+    }
+  }
+  return result;
 }
 
 export function suggestKeyColumn(columns: DetectedExcelColumn[], aliases: string[]): string {

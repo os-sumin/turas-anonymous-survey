@@ -645,11 +645,19 @@ export default function SurveyBuilder() {
                 <span className="share-link-label">응답자용 링크</span>
                 <span className="share-link-note">
                   {survey.personalization?.enabled
-                    ? "공용 링크에서는 계약ID 입력 후 맞춤정보가 표시됩니다. 개별 링크도 함께 사용할 수 있습니다."
+                    ? survey.personalization.contractCodeDisabled
+                      ? "계약ID 입력 화면이 꺼져 있어 조사대상 관리에서 발급한 개별 링크로만 응답할 수 있습니다."
+                      : "공용 링크에서는 계약ID 입력 후 맞춤정보가 표시됩니다. 개별 링크도 함께 사용할 수 있습니다."
                     : "저장 후 접속할 수 있어요. 설문 ID를 바꾸면 링크도 바뀝니다."}
                 </span>
               </div>
-              {survey.personalization?.enabled ? (
+              {survey.personalization?.enabled && survey.personalization.contractCodeDisabled ? (
+                <div className="share-link-row">
+                  <a className="builder-btn primary" href={`/admin/targets?surveyId=${encodeURIComponent(survey.id)}`}>
+                    조사대상 관리 (개별 링크 발급)
+                  </a>
+                </div>
+              ) : survey.personalization?.enabled ? (
                 <div className="share-link-row">
                   <input className="share-link-input" value={shareUrl} readOnly onFocus={(e) => e.target.select()} />
                   <button className="builder-btn secondary" type="button" onClick={copyShareUrl}>
@@ -755,12 +763,27 @@ export default function SurveyBuilder() {
                     }));
                   }}
                 />
-                기업·과제별 맞춤형 설문 (공용 링크 계약ID 입력 + 개별 링크)
+                기업·과제별 맞춤형 설문
               </label>
               {survey.personalization?.enabled && (
-                <p className="builder-col-span personalized-access-help">
-                  저장 후 공용 응답자 링크로 접속하면 계약ID 입력 화면이 먼저 표시됩니다. 조사대상 엑셀을 등록해야 계약ID로 조회할 수 있습니다.
-                </p>
+                <>
+                  <label className="builder-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(survey.personalization.contractCodeDisabled)}
+                      onChange={(event) => updateSurvey("personalization", {
+                        ...survey.personalization!,
+                        contractCodeDisabled: event.target.checked
+                      })}
+                    />
+                    계약ID 입력 화면 끄기 — 개별 링크로만 응답
+                  </label>
+                  <p className="builder-col-span personalized-access-help">
+                    {survey.personalization.contractCodeDisabled
+                      ? "계약ID나 관리번호를 입력해 기업 정보를 조회할 수 없습니다. 저장한 뒤 조사대상 엑셀을 등록해 개별 링크를 받으세요. 다시 켜면 엑셀도 다시 등록해야 합니다."
+                      : "저장 후 공용 응답자 링크로 접속하면 계약ID 입력 화면이 먼저 표시됩니다. 조사대상 엑셀을 등록해야 계약ID로 조회할 수 있습니다."}
+                  </p>
+                </>
               )}
               <label className="builder-check">
                 <input

@@ -50,6 +50,11 @@ export type CompanyAccessResolution =
   | { ok: true; value: SurveyCompanyAccess }
   | { ok: false; status: 400 | 403 | 404 | 410 | 503; message: string };
 
+/** 공용 링크·기업 링크에서 계약ID를 입력해 조사대상을 조회할 수 있는 설문인지 */
+export function isContractCodeEnabled(config: { personalization?: { contractCodeDisabled?: boolean } }): boolean {
+  return config.personalization?.contractCodeDisabled !== true;
+}
+
 export function isPersonalizedSurvey(config: { personalization?: { enabled?: boolean } }): boolean {
   return Boolean(config.personalization?.enabled);
 }
@@ -305,14 +310,17 @@ export async function getSurveyTargetPreview(surveyId: string): Promise<SurveyTa
 export async function issueSurveyTargets(
   surveyId: string,
   inputs: SurveyTargetInput[],
-  baseUrl: string
+  baseUrl: string,
+  options: { contractCode?: boolean } = {}
 ): Promise<IssuedSurveyTarget[]> {
+  // 계약ID 입력 화면을 끈 설문은 계약ID로 조회할 수 있는 정보를 아예 저장하지 않는다
+  const useContractCode = options.contractCode !== false;
   if (!isFirebaseConfigured()) throw new Error("Firebase가 설정되지 않았습니다.");
   if (!hasSecureTokenSecret()) throw new Error("TOKEN_HASH_SECRET을 32자 이상의 무작위 값으로 설정해 주세요.");
 
   const normalizedBase = baseUrl.replace(/\/+$/, "");
   const seen = new Set<string>();
-  const seenAccessCodes = new Set<string>();
+  const seenContractIds = new Set<string>();
   const companyCredentials = new Map<string, { token: string; tokenHash: string }>();
   const issued = inputs.map((raw) => {
     const input = normalizeInput(raw);
@@ -336,14 +344,15 @@ export async function issueSurveyTargets(
       companyCredentials.set(input.companyId, companyCredential);
     }
 
-    const codeHash = input.contractId ? accessCodeHash(surveyId, input.contractId) : null;
-    const codeToken = input.contractId ? createContractCodeToken(surveyId, targetId, input.contractId) : null;
+    const codeHash = useContractCode && input.contractId ? accessCodeHash(surveyId, input.contractId) : null;
+    const codeToken = useContractCode && input.contractId ? createContractCodeToken(surveyId, targetId, input.contractId) : null;
     const codeTokenHash = codeToken ? hashToken(codeToken) : null;
-    if (codeHash) {
-      if (seenAccessCodes.has(codeHash)) {
-        throw new Error(`계약ID가 중복되어 있습니다: ${input.contractId}`);
+    const contractKey = normalizeContractAccessCode(input.contractId || "");
+    if (contractKey) {
+      if (seenContractIds.has(contractKey)) {
+        throw new Error(`계약ID로 쓰는 값이 중복되어 있습니다: ${input.contractId}`);
       }
-      seenAccessCodes.add(codeHash);
+      seenContractIds.add(contractKey);
     }
 
     const target: SurveyTarget = {

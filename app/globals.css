@@ -1226,6 +1226,11 @@ body {
 .personalization-schema-card > span { margin-left: 10px; color: #64748b; font-size: 12px; }
 .personalization-schema-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .personalization-schema-grid label { display: grid; gap: 5px; font-size: 12px; font-weight: 700; }
+.personalization-row-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #dbe5f1; font-size: 12px; }
+.personalization-row-filter > strong { width: 100%; font-size: 13px; }
+.personalization-row-filter label { display: grid; gap: 5px; min-width: 200px; font-weight: 700; }
+.personalization-row-filter input { border: 1px solid #cbd7e6; border-radius: 8px; padding: 6px 9px; background: #fff; font: inherit; }
+.personalization-row-filter > span { color: #1d4ed8; font-weight: 700; padding-bottom: 6px; }
 .personalization-column-picker { margin: 14px 0; padding: 16px; border: 2px solid #93b4df; border-radius: 14px; background: #f8fbff; }
 .personalization-column-picker-head, .personalization-column-picker-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .personalization-column-picker-head > div { display: flex; align-items: center; gap: 8px; }

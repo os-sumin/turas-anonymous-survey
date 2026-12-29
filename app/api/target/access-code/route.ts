@@ -3,6 +3,7 @@ import { loadSurveyConfig } from "@/lib/survey-store";
 import { isSurveyClosed } from "@/lib/survey-utils";
 import { getClientIp, hit } from "@/lib/rate-limit";
 import {
+  isContractCodeEnabled,
   isPersonalizedSurvey,
   normalizeContractAccessCode,
   resolveContractAccessCode
@@ -33,6 +34,12 @@ export async function POST(request: Request) {
     const config = await loadSurveyConfig(surveyId);
     if (!config || !isPersonalizedSurvey(config)) {
       return NextResponse.json({ ok: false, message: "맞춤형 설문을 찾을 수 없습니다." }, { status: 404 });
+    }
+    if (!isContractCodeEnabled(config)) {
+      return NextResponse.json(
+        { ok: false, message: "이 설문은 안내 메일의 개별 링크로만 응답할 수 있습니다." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
     }
     if (isSurveyClosed(config)) {
       return NextResponse.json({ ok: false, message: "답변 종료된 설문입니다." }, { status: 410 });

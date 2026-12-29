@@ -72,8 +72,8 @@ export default function TargetManager() {
       const skippedCount = Number(response.headers.get("X-Skipped-Count") || "0");
       await saveResponseFile(response, `${surveyId}_기업과제별_설문링크.xlsx`);
       setMessage(
-        `${count || "전체"}개 조사대상을 등록하고 계약ID 코드·개별 링크 엑셀을 생성했습니다.` +
-        (skippedCount > 0 ? ` 최종계약목록의 비조사대상·판단보류 ${skippedCount}개 행은 제외했습니다.` : "") +
+        `${count || "전체"}개 조사대상을 등록하고 개별 링크 엑셀을 생성했습니다.` +
+        (skippedCount > 0 ? ` 등록 조건에 맞지 않는 ${skippedCount}개 행은 제외했습니다.` : "") +
         (warningCount > 0 ? ` ${warningCount}개 행은 설문 표시정보가 일부 비어 있으므로 결과 엑셀의 처리결과를 확인해 주세요.` : "")
       );
     } catch (error) {
@@ -133,6 +133,7 @@ export default function TargetManager() {
             표시정보가 비어 있으면 등록 결과에 경고로 표시됩니다.
             KEITI 최종계약목록 엑셀은 <strong>최종계약목록</strong> 시트와 4행 제목을 자동으로 인식하며,
             계약ID를 기업 안내 코드로 사용합니다.
+            계약ID·과제번호·기업명 열이 없는 명단은 설문 편집 화면의 <strong>엑셀 열 불러오기</strong>에서 열을 연결하고 저장한 뒤 올려 주세요.
           </p>
           <button className="builder-btn secondary" type="button" onClick={downloadTemplate} disabled={busy}>
             업로드 양식 내려받기
@@ -165,7 +166,8 @@ export default function TargetManager() {
           {message && <div className="response-notice target-manager-message">{message}</div>}
           <p className="target-manager-warning">
             같은 조사대상을 다시 등록하면 새 링크가 발급되고 이전 링크는 사용할 수 없습니다. 기존 응답은 삭제되지 않습니다.
-            최종계약목록에 ‘조사대상 여부’ 열이 있으면 값이 ‘조사대상’인 행만 등록됩니다.
+            설문 편집 화면에서 ‘등록할 행’ 조건을 정했으면 그 조건에 맞는 행만 등록됩니다.
+            조건이 없는 설문은 ‘조사대상 여부’ 열이 있을 때 값이 ‘조사대상’인 행만 등록됩니다.
           </p>
         </section>
       </div>

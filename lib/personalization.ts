@@ -224,7 +224,7 @@ export function targetFieldValue(
 function fixedFieldKey(source: PersonalizationSource, value: string): string {
   const header = value.replace(/\s+/g, "").replace(/[·ㆍ]/g, "").toLowerCase();
   const companyAliases: Record<string, string> = {
-    기업명: "name", 기술실시기업: "name", 사업자등록번호: "businessNumber", 대표자명: "representative",
+    기업명: "name", 기술실시기업: "name", 실시기업: "name", 사업자등록번호: "businessNumber", 대표자명: "representative",
     "소재지(시도)": "region", 소재지: "region", 기업규모: "size", 주요업종: "industry", 업종: "industry"
   };
   const contractAliases: Record<string, string> = {

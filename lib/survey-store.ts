@@ -305,7 +305,17 @@ export function validateSurveyConfig(value: unknown): { ok: true; config: Survey
     if (excelSchema) {
       const dynamicKeys = new Set(blocks.flatMap((block) => block.fields.filter((field) => field.sourceHeader).map((field) => field.key)));
       for (const [key, label] of [[excelSchema.keyColumns.contractId, "계약ID"], [excelSchema.keyColumns.projectId, "과제번호"], [excelSchema.keyColumns.companyName, "기업명"]]) {
-        if (!key || !dynamicKeys.has(key)) return { ok: false, message: `${label} 식별 열을 선택해 주세요.` };
+        // 연결하지 않는 것은 허용하고, 연결한 열이 목록에서 사라진 경우만 막는다
+        if (key && !dynamicKeys.has(key)) {
+          return { ok: false, message: `${label}에 연결한 열이 목록에 없습니다. 식별 열 연결을 다시 선택해 주세요.` };
+        }
+      }
+      if (excelSchema.rowFilter) {
+        const header = String(excelSchema.rowFilter.header || "").trim();
+        const value = String(excelSchema.rowFilter.value || "").trim();
+        if (!header) delete excelSchema.rowFilter;
+        else if (!value) return { ok: false, message: `등록할 행 조건에서 "${header}" 열의 값을 입력해 주세요.` };
+        else excelSchema.rowFilter = { header, value };
       }
     }
     for (const block of blocks) {
