@@ -777,6 +777,10 @@ export default function SurveyBuilder() {
                 survey={survey}
                 password={password}
                 onNotify={showToast}
+                onHeldInfoLabelChange={(heldInfoLabel) => updateSurvey("personalization", {
+                  ...survey.personalization!,
+                  heldInfoLabel
+                })}
                 onSchemaChange={(excelSchema, blocks) => updateSurvey("personalization", {
                   ...survey.personalization!,
                   enabled: true,

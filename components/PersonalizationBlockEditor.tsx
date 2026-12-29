@@ -3,12 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   contractMatchOptions,
+  correctionPlaceholder,
+  DEFAULT_HELD_INFO_LABEL,
   fieldCatalog,
   formatTargetFieldValue,
   getPersonalizationBlocks,
+  HELD_INFO_LABEL_MAX,
+  heldInfoLabel,
+  isFieldInputRequired,
   makePersonalizationBlock,
   sourceLabel,
   targetFieldValue,
+  verificationHint,
   visibleBlockFields
 } from "@/lib/personalization";
 import type {
@@ -24,6 +30,7 @@ type Props = {
   password: string;
   onChange: (blocks: PersonalizationBlock[]) => void;
   onSchemaChange: (schema: PersonalizationExcelSchema, blocks: PersonalizationBlock[]) => void;
+  onHeldInfoLabelChange: (label: string) => void;
   onNotify: (message: string) => void;
 };
 
@@ -36,7 +43,7 @@ type LoadedSchema = {
   suggested: PersonalizationExcelSchema["keyColumns"];
 };
 
-export default function PersonalizationBlockEditor({ survey, password, onChange, onSchemaChange, onNotify }: Props) {
+export default function PersonalizationBlockEditor({ survey, password, onChange, onSchemaChange, onHeldInfoLabelChange, onNotify }: Props) {
   const blocks = useMemo(() => getPersonalizationBlocks(survey), [survey]);
   const [previewTarget, setPreviewTarget] = useState<SurveyTarget>(() => exampleTarget(survey.id));
   const [previewStatus, setPreviewStatus] = useState("작성예시 데이터로 미리보기 중입니다.");
@@ -80,6 +87,12 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
       return;
     }
     updateBlock(block.id, { fields: nextFields });
+  }
+
+  function toggleRequired(block: PersonalizationBlock, fieldIndex: number) {
+    updateBlock(block.id, {
+      fields: block.fields.map((field, index) => index === fieldIndex ? { ...field, required: !field.required } : field)
+    });
   }
 
   function updateFieldLabel(block: PersonalizationBlock, fieldIndex: number, label: string) {
@@ -309,6 +322,19 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
         </div>
       )}
 
+      <div className="personalization-held-label">
+        <label>
+          확인표 머리글 문구
+          <input
+            value={survey.personalization?.heldInfoLabel || ""}
+            maxLength={HELD_INFO_LABEL_MAX}
+            placeholder={DEFAULT_HELD_INFO_LABEL}
+            onChange={(event) => onHeldInfoLabelChange(event.target.value)}
+          />
+        </label>
+        <span>응답 화면과 응답 엑셀의 열 이름에 그대로 나옵니다. 비워 두면 「{DEFAULT_HELD_INFO_LABEL}」로 나옵니다.</span>
+      </div>
+
       <div className="personalization-block-list">
         {blocks.map((block) => {
           const section = survey.sections.find((item) => item.id === block.sectionId) || survey.sections[0];
@@ -379,7 +405,7 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
 
               <div className="personalization-field-head">
                 <strong>표시항목·순서·화면 명칭</strong>
-                <span>엑셀 열과 연결된 항목만 선택할 수 있습니다.</span>
+                <span>「필수」는 보유정보가 비어 있는 대상에게만 적용되며, 입력해야 다음으로 넘어갑니다.</span>
               </div>
               {block.source === "contract" && (
                 <div className="personalization-match-editor">
@@ -408,10 +434,22 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
                   if (!sourceHeader) return null;
                   return (
                     <div className={`personalization-field-row ${field.visible ? "is-visible" : ""}`} key={field.key}>
-                      <label className="personalization-field-check">
-                        <input type="checkbox" checked={field.visible} onChange={() => toggleField(block, index)} />
-                        표시
-                      </label>
+                      <div className="personalization-field-checks">
+                        <label className="personalization-field-check">
+                          <input type="checkbox" checked={field.visible} onChange={() => toggleField(block, index)} />
+                          표시
+                        </label>
+                        <label className="personalization-field-check">
+                          <input
+                            type="checkbox"
+                            aria-label={`${field.label} 필수`}
+                            checked={Boolean(field.required)}
+                            disabled={!field.visible}
+                            onChange={() => toggleRequired(block, index)}
+                          />
+                          필수
+                        </label>
+                      </div>
                       <span className="personalization-field-source">엑셀 열: {sourceHeader}</span>
                       <input
                         aria-label={`${sourceHeader} 화면 명칭`}
@@ -442,7 +480,7 @@ export default function PersonalizationBlockEditor({ survey, password, onChange,
           <strong>응답 화면 미리보기</strong>
           <span>{previewStatus}</span>
         </div>
-        {blocks.map((block) => <BlockPreview block={block} target={previewTarget} key={block.id} />)}
+        {blocks.map((block) => <BlockPreview survey={survey} block={block} target={previewTarget} key={block.id} />)}
       </div>
     </section>
   );
@@ -456,7 +494,7 @@ function inferSource(header: string): PersonalizationSource {
   return /(기업명|기술실시기업|사업자|대표자|소재지|기업규모|업종|기업id)/i.test(header) ? "company" : "contract";
 }
 
-function BlockPreview({ block, target }: { block: PersonalizationBlock; target: SurveyTarget }) {
+function BlockPreview({ survey, block, target }: { survey: SurveyConfig; block: PersonalizationBlock; target: SurveyTarget }) {
   const fields = visibleBlockFields(block);
   return (
     <div className="personalization-preview-block">
@@ -465,20 +503,30 @@ function BlockPreview({ block, target }: { block: PersonalizationBlock; target: 
         <thead>
           <tr>
             <th>항목</th>
-            <th>KEITI 보유 정보</th>
+            <th>{heldInfoLabel(survey)}</th>
             {block.source === "company" && <th>정정 사항</th>}
           </tr>
         </thead>
         <tbody>
-          {fields.map((field) => (
-            <tr key={field.key}>
-              <th>{field.label}</th>
-              <td>{formatTargetFieldValue(targetFieldValue(target, block.source, field.key, field.header), field.key)}</td>
-              {block.source === "company" && <td className="preview-empty">다른 경우 입력</td>}
-            </tr>
-          ))}
+          {fields.map((field) => {
+            const heldValue = targetFieldValue(target, block.source, field.key, field.header);
+            const inputRequired = isFieldInputRequired(target, block.source, field);
+            return (
+              <tr key={field.key}>
+                <th>{field.label}{inputRequired && <span className="required">*</span>}</th>
+                <td>
+                  {formatTargetFieldValue(heldValue, field.key)}
+                  {block.source === "contract" && inputRequired && (
+                    <span className="preview-empty"> (정보를 입력해 주세요)</span>
+                  )}
+                </td>
+                {block.source === "company" && <td className="preview-empty">{correctionPlaceholder(survey, heldValue)}</td>}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
+      {block.source === "company" && <p className="verification-hint">{verificationHint(survey)}</p>}
       {block.source === "contract" && (
         <div className="personalization-preview-options">{contractMatchOptions(block).join(" · ")}</div>
       )}

@@ -10,6 +10,7 @@ import {
   isFileAnswer,
   listResponses
 } from "@/lib/response-store";
+import { getEffectiveEndAt } from "@/lib/survey-utils";
 import type { UploadedFile } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -87,7 +88,7 @@ export async function GET(request: Request) {
         id: config.id,
         title: config.title,
         agency: config.agency,
-        endAt: config.endAt,
+        endAt: getEffectiveEndAt(config),
         personalized: Boolean(config.personalization?.enabled)
       },
       count,

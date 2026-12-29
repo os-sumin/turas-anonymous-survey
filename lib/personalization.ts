@@ -10,6 +10,12 @@ import type {
 export const COMPANY_CORRECTIONS_ID = "keiti_1_1_corrections";
 export const CONTRACT_MATCH_ID = "keiti_1_3_match";
 export const CONTRACT_CORRECTION_ID = "keiti_1_3_correction";
+/** 계약정보 블록에서 비어 있는 필수 항목에 응답자가 입력한 값 (항목 key → 값) */
+export const CONTRACT_INPUTS_ID = "keiti_1_3_inputs";
+
+export const DEFAULT_HELD_INFO_LABEL = "KEITI 보유 정보";
+export const HELD_INFO_LABEL_MAX = 40;
+const EMPTY_INPUT_PROMPT = "정보를 입력해 주세요";
 
 export const COMPANY_FIELDS = [
   { key: "name", label: "기업명", header: "기업명" },
@@ -44,7 +50,7 @@ export type PersonalizationFieldDefinition =
 
 type ValidationResult =
   | { ok: true; answers: Record<string, unknown> }
-  | { ok: false; message: string; source: PersonalizationSource };
+  | { ok: false; message: string; source: PersonalizationSource; fieldKey?: string };
 
 const DEFAULT_TITLES: Record<PersonalizationSource, string> = {
   company: "1-1. 아래 기업정보가 귀사와 일치합니까? 다른 내용이 있으면 정정하여 작성해주십시오.",
@@ -123,7 +129,8 @@ function normalizeBlock(block: PersonalizationBlock, config: SurveyConfig): Pers
         label: String(field.label || field.sourceHeader).trim() || String(field.sourceHeader),
         visible: field.visible === true,
         sourceHeader: String(field.sourceHeader),
-        missing: field.missing === true
+        missing: field.missing === true,
+        required: field.required === true
       }))
     }, config);
   }
@@ -140,7 +147,8 @@ function normalizeBlock(block: PersonalizationBlock, config: SurveyConfig): Pers
     normalized.push({
       key: field.key,
       label: String(field.label || definition.label).trim() || definition.label,
-      visible: field.visible !== false
+      visible: field.visible !== false,
+      required: field.required === true
     });
   }
   for (const definition of catalog) {
@@ -229,8 +237,54 @@ function fixedFieldKey(source: PersonalizationSource, value: string): string {
   return (source === "company" ? companyAliases[header] : contractAliases[header]) || value;
 }
 
+export function isHeldValueEmpty(value: string | number | null | undefined): boolean {
+  return value === null || value === undefined || String(value).trim() === "";
+}
+
+/** 설문에 입력해 둔 확인표 문구. 입력하지 않은 설문은 빈 문자열 */
+function customHeldInfoLabel(config: SurveyConfig): string {
+  return String(config.personalization?.heldInfoLabel || "").trim();
+}
+
+/** 확인표 가운데 열 머리글 */
+export function heldInfoLabel(config: SurveyConfig): string {
+  return customHeldInfoLabel(config) || DEFAULT_HELD_INFO_LABEL;
+}
+
+/** 응답 엑셀에서 보유정보 열·값 앞에 붙이는 문구. 문구를 입력하지 않은 설문은 기존 이름을 유지한다. */
+export function heldInfoExportLabel(config: SurveyConfig): string {
+  return customHeldInfoLabel(config) || "KEITI 보유";
+}
+
+function hasRequiredFields(config: SurveyConfig): boolean {
+  return getPersonalizationBlocks(config).some((block) => visibleBlockFields(block).some((field) => field.required));
+}
+
+/** 필수로 지정한 항목인데 이 조사대상의 보유정보가 비어 있어, 응답자가 반드시 입력해야 하는지 */
+export function isFieldInputRequired(
+  target: SurveyTarget | SurveyTargetSnapshot,
+  source: PersonalizationSource,
+  field: PersonalizationFieldConfig & { header: string }
+): boolean {
+  return Boolean(field.required) && isHeldValueEmpty(targetFieldValue(target, source, field.key, field.header));
+}
+
+/** 정정 칸 안내. 필수 항목을 정한 설문에서만 빈 항목의 안내를 바꾼다. */
+export function correctionPlaceholder(config: SurveyConfig, heldValue: string | number | null): string {
+  return hasRequiredFields(config) && isHeldValueEmpty(heldValue) ? EMPTY_INPUT_PROMPT : "다른 경우에만 입력";
+}
+
+/** 확인표 아래 안내문 */
+export function verificationHint(config: SurveyConfig): string {
+  if (hasRequiredFields(config)) {
+    return "표시된 내용과 같은 항목은 비워 두시면 됩니다. * 표시 항목은 정보를 입력해 주세요.";
+  }
+  if (customHeldInfoLabel(config)) return "표시된 내용과 같은 항목은 정정 사항을 비워 두시면 됩니다.";
+  return "보유정보와 동일한 항목은 정정 사항을 비워두시면 됩니다.";
+}
+
 export function formatTargetFieldValue(value: string | number | null, key: string): string {
-  if (value === null || value === "") return "보유정보 없음";
+  if (value === null || isHeldValueEmpty(value)) return "보유정보 없음";
   if (key === "amount" && typeof value === "number" && Number.isFinite(value)) {
     return `${value.toLocaleString("ko-KR")}원`;
   }
@@ -245,11 +299,15 @@ export function hasContractVerification(config: SurveyConfig): boolean {
   return Boolean(config.personalization?.enabled && getPersonalizationBlocks(config).some((block) => block.source === "contract"));
 }
 
-/** 1-1·1-3 전용 응답은 일반 문항 검증과 분리해 허용된 키·값만 저장한다. */
+/**
+ * 1-1·1-3 전용 응답은 일반 문항 검증과 분리해 허용된 키·값만 저장한다.
+ * target을 넘기면 필수로 지정한 항목이 비어 있는지도 확인한다(응답 화면·서버 공용).
+ */
 export function validatePersonalizedAnswers(
   config: SurveyConfig,
   rawAnswers: Record<string, unknown>,
-  onlySources?: PersonalizationSource[]
+  onlySources?: PersonalizationSource[],
+  target?: SurveyTarget | SurveyTargetSnapshot
 ): ValidationResult {
   const clean: Record<string, unknown> = {};
   const blocks = getPersonalizationBlocks(config);
@@ -273,10 +331,37 @@ export function validatePersonalizedAnswers(
       if (value === undefined || value === null || String(value).trim() === "") continue;
       corrections[field.key] = String(value).trim().slice(0, 500);
     }
+    if (target && companyBlock) {
+      const missing = visibleBlockFields(companyBlock)
+        .find((field) => isFieldInputRequired(target, "company", field) && !corrections[field.key]);
+      if (missing) {
+        return { ok: false, message: `"${missing.label}" 정보를 입력해 주세요.`, source: "company", fieldKey: missing.key };
+      }
+    }
     clean[COMPANY_CORRECTIONS_ID] = corrections;
   }
 
   if (sources.has("contract")) {
+    const requiredBlock = blocks.find((block) => block.source === "contract");
+    const requiredFields = target && requiredBlock
+      ? visibleBlockFields(requiredBlock).filter((field) => isFieldInputRequired(target, "contract", field))
+      : [];
+    if (requiredFields.length > 0) {
+      const rawInputs = rawAnswers[CONTRACT_INPUTS_ID];
+      const inputSource = rawInputs && typeof rawInputs === "object" && !Array.isArray(rawInputs)
+        ? rawInputs as Record<string, unknown>
+        : {};
+      const inputs: Record<string, string> = {};
+      for (const field of requiredFields) {
+        const value = String(inputSource[field.key] ?? "").trim().slice(0, 500);
+        if (!value) {
+          return { ok: false, message: `"${field.label}" 정보를 입력해 주세요.`, source: "contract", fieldKey: field.key };
+        }
+        inputs[field.key] = value;
+      }
+      clean[CONTRACT_INPUTS_ID] = inputs;
+    }
+
     const rawMatch = rawAnswers[CONTRACT_MATCH_ID];
     if (!Array.isArray(rawMatch) || !rawMatch.every((value) => typeof value === "string")) {
       return { ok: false, message: "기술실시계약 정보의 일치 여부를 선택해 주세요.", source: "contract" };

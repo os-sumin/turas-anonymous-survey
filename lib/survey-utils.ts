@@ -4,17 +4,29 @@ import type { ShowIfCondition, ShowIfRule, SurveyConfig, SurveyQuestion, SurveyS
 export const DEFAULT_MAX_SIZE_MB = 20;
 export const HARD_MAX_SIZE_MB = 100;
 
+/** 시간대가 없는 일시("2027-01-29T23:59")는 서버 시간대와 무관하게 한국시간으로 읽는다. */
+export function parseEndAt(value?: string): Date | null {
+  const text = value?.trim();
+  if (!text) return null;
+  const withoutZone = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text);
+  const date = new Date(withoutZone ? `${text.replace(" ", "T")}+09:00` : text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * 응답 화면 표시와 응답 종료 판정에 함께 쓰는 마감일시.
+ * 설문에 저장된 값이 우선이고, SURVEY_END_AT은 마감일시가 없는 설문에만 적용한다.
+ */
 export function getEffectiveEndAt(config: SurveyConfig): string | undefined {
-  return process.env.SURVEY_END_AT || config.endAt;
+  const end = parseEndAt(config.endAt) || parseEndAt(process.env.SURVEY_END_AT);
+  return end?.toISOString();
 }
 
 export function isSurveyClosed(config: SurveyConfig): boolean {
   if (config.archived) return true;
   const endAt = getEffectiveEndAt(config);
   if (!endAt) return false;
-  const end = new Date(endAt);
-  if (Number.isNaN(end.getTime())) return false;
-  return Date.now() > end.getTime();
+  return Date.now() > new Date(endAt).getTime();
 }
 
 export function flattenQuestions(config: SurveyConfig): SurveyQuestion[] {

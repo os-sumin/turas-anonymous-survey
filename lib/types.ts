@@ -137,6 +137,8 @@ export type PersonalizationFieldConfig = {
   sourceHeader?: string;
   /** 최근 불러온 엑셀에서 사라진 열 */
   missing?: boolean;
+  /** true면 보유정보가 비어 있는 대상은 이 항목을 입력해야 넘어갈 수 있음. 기본 false */
+  required?: boolean;
 };
 
 export type PersonalizationExcelSchema = {
@@ -187,9 +189,11 @@ export type SurveyConfig = {
   respondentDownload?: SurveyDownloadFile;
   /** true면 보관(종료) 상태 — 더 이상 응답을 받지 않음. 보관함의 '보관됨'으로 분류 */
   archived?: boolean;
-  /** 기업·과제·계약별 발급 링크로 KEITI 보유정보를 맞춤 표시 */
+  /** 기업·과제·계약별 발급 링크로 기관 보유정보를 맞춤 표시 */
   personalization?: {
     enabled: boolean;
+    /** 확인표 머리글·응답 엑셀 열 이름에 쓰는 문구. 비우면 기존 문구(KEITI 보유 정보) */
+    heldInfoLabel?: string;
     /** 설문 제작 화면에서 관리하는 맞춤정보 표시 블록 */
     blocks?: PersonalizationBlock[];
     /** 편집 화면에서 불러온 실제 엑셀 구조와 식별 열 연결 */

@@ -2,7 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getDb, isFirebaseConfigured } from "./firebase-admin";
 import { surveys as builtinSurveys } from "./survey.config";
 import type { ShowIfCondition, ShowIfRule, SurveyConfig, SurveyDownloadFile, SurveyQuestion } from "./types";
-import { getPersonalizationBlocks, visibleBlockFields } from "./personalization";
+import { getPersonalizationBlocks, HELD_INFO_LABEL_MAX, visibleBlockFields } from "./personalization";
 import { getConditionOperator, getConditionRules } from "./survey-utils";
 
 const CONFIG_COLLECTION = "survey_configs";
@@ -330,6 +330,9 @@ export function validateSurveyConfig(value: unknown): { ok: true; config: Survey
       }
     }
     config.personalization.blocks = blocks;
+    const heldInfoLabel = String(config.personalization.heldInfoLabel || "").trim().slice(0, HELD_INFO_LABEL_MAX);
+    if (heldInfoLabel) config.personalization.heldInfoLabel = heldInfoLabel;
+    else delete config.personalization.heldInfoLabel;
     config.personalization.companyVerification = blocks.some((block) => block.source === "company");
     config.personalization.contractVerification = blocks.some((block) => block.source === "contract");
     config.personalization.contractAfterQuestionId = undefined;

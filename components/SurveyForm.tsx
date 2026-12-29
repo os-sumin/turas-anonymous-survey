@@ -14,14 +14,19 @@ import { getVisibleQuestionIds, getVisibleSections, isOtherValue, otherLabelOf }
 import {
   COMPANY_CORRECTIONS_ID,
   CONTRACT_CORRECTION_ID,
+  CONTRACT_INPUTS_ID,
   CONTRACT_MATCH_ID,
   contractMatchOptions,
   blocksForSection,
+  correctionPlaceholder,
   formatTargetFieldValue,
   hasCompanyVerification,
   hasContractVerification,
+  heldInfoLabel,
+  isFieldInputRequired,
   targetFieldValue,
   validatePersonalizedAnswers,
+  verificationHint,
   visibleBlockFields
 } from "@/lib/personalization";
 
@@ -30,6 +35,16 @@ type MapValue = Record<string, string | string[]>;
 type GridValue = Record<string, Record<string, string>>;
 type AnswerValue = string | string[] | number | UploadedFile[] | MapValue | GridValue;
 type Answers = Record<string, AnswerValue>;
+
+/** 단계를 옮긴 직후의 제출 클릭을 무시하는 시간 */
+const SUBMIT_GUARD_MS = 600;
+
+/** 입력칸에서 Enter를 눌러 폼이 제출되는 것을 막는다. 제출은 「제출하기」 버튼으로만 한다. */
+function preventEnterSubmit(event: React.KeyboardEvent<HTMLFormElement>) {
+  if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type !== "file") {
+    event.preventDefault();
+  }
+}
 
 /** 순위 라벨 만들기: ["1순위", "2순위", "3순위"] */
 function rankLabels(count: number): string[] {
@@ -52,6 +67,7 @@ export default function SurveyForm({ config, token, target }: Props) {
   const [answers, setAnswers] = useState<Answers>(initialAnswers);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const lastStepEnteredAtRef = useRef(0);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [error, setError] = useState("");
   const [step, setStep] = useState(0);
@@ -74,6 +90,7 @@ export default function SurveyForm({ config, token, target }: Props) {
 
   function goToStep(index: number) {
     setError("");
+    lastStepEnteredAtRef.current = Date.now();
     setStep(index);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -86,10 +103,10 @@ export default function SurveyForm({ config, token, target }: Props) {
     }
     const stepSources = blocksForSection(config, currentSection.id).map((block) => block.source);
     if (target && stepSources.length > 0) {
-      const personalized = validatePersonalizedAnswers(config, answers, stepSources);
+      const personalized = validatePersonalizedAnswers(config, answers, stepSources, target);
       if (!personalized.ok) {
         setError(personalized.message);
-        scrollToPersonalizedProblem(personalized.source);
+        scrollToPersonalizedProblem(personalized.source, personalized.fieldKey);
         return;
       }
     }
@@ -181,6 +198,9 @@ export default function SurveyForm({ config, token, target }: Props) {
     event.preventDefault();
     // 이중 제출 차단: state보다 먼저 동기적으로 잠금 (빠른 재클릭·중복 제출 방지)
     if (submittingRef.current) return;
+    // 「제출하기」가 보이는 마지막 단계에서만 제출한다. 「다음」을 빠르게 두 번 눌러
+    // 두 번째 클릭이 같은 자리에 나타난 「제출하기」에 닿은 경우도 제출로 보지 않는다.
+    if (!isLastStep || Date.now() - lastStepEnteredAtRef.current < SUBMIT_GUARD_MS) return;
     setError("");
 
     if (uploadingCount > 0) {
@@ -193,7 +213,7 @@ export default function SurveyForm({ config, token, target }: Props) {
       const activeSources = activeSections.flatMap((section) =>
         blocksForSection(config, section.id).map((block) => block.source)
       );
-      const personalized = validatePersonalizedAnswers(config, answers, activeSources);
+      const personalized = validatePersonalizedAnswers(config, answers, activeSources, target);
       if (!personalized.ok) {
         setError(personalized.message);
         const problemSectionIndex = activeSections.findIndex((section) =>
@@ -201,7 +221,7 @@ export default function SurveyForm({ config, token, target }: Props) {
         );
         setStep(problemSectionIndex >= 0 ? problemSectionIndex : 0);
         setTimeout(() => {
-          scrollToPersonalizedProblem(personalized.source);
+          scrollToPersonalizedProblem(personalized.source, personalized.fieldKey);
         }, 50);
         return;
       }
@@ -268,6 +288,7 @@ export default function SurveyForm({ config, token, target }: Props) {
   const renderPersonalizationBlock = (block: PersonalizationBlock) => target ? (
     <TargetVerification
       key={block.id}
+      config={config}
       block={block}
       target={target}
       answers={answers}
@@ -279,7 +300,7 @@ export default function SurveyForm({ config, token, target }: Props) {
   const respondentDownloadHref = `/api/survey-download?${downloadParams.toString()}`;
 
   return (
-    <form className="form-body" onSubmit={handleSubmit}>
+    <form className="form-body" onSubmit={handleSubmit} onKeyDown={preventEnterSubmit}>
       {target?.responseId && (
         <div className="submitted-notice">이 링크로 이미 응답이 제출되었습니다.</div>
       )}
@@ -370,11 +391,12 @@ export default function SurveyForm({ config, token, target }: Props) {
           </button>
         )}
         {!isLastStep ? (
-          <button className="step-btn next" type="button" onClick={goNext} disabled={uploadingCount > 0}>
+          <button key="next" className="step-btn next" type="button" onClick={goNext} disabled={uploadingCount > 0}>
             {uploadingCount > 0 ? "파일 업로드 중..." : "다음"}
           </button>
         ) : (
           <button
+            key="submit"
             className="submit-btn"
             type="submit"
             disabled={isSubmitting || uploadingCount > 0 || Boolean(target?.responseId)}
@@ -394,11 +416,13 @@ export default function SurveyForm({ config, token, target }: Props) {
 }
 
 function TargetVerification({
+  config,
   block,
   target,
   answers,
   setAnswer
 }: {
+  config: SurveyConfig;
   block: PersonalizationBlock;
   target: SurveyTarget;
   answers: Answers;
@@ -409,6 +433,10 @@ function TargetVerification({
   const corrections = isMapValue(answers[COMPANY_CORRECTIONS_ID])
     ? answers[COMPANY_CORRECTIONS_ID] as MapValue
     : {};
+  const contractInputs = isMapValue(answers[CONTRACT_INPUTS_ID])
+    ? answers[CONTRACT_INPUTS_ID] as MapValue
+    : {};
+  const heldLabel = heldInfoLabel(config);
   const matches = Array.isArray(answers[CONTRACT_MATCH_ID])
     ? answers[CONTRACT_MATCH_ID] as string[]
     : [];
@@ -420,6 +448,13 @@ function TargetVerification({
     if (value.trim()) next[key] = value;
     else delete next[key];
     setAnswer(COMPANY_CORRECTIONS_ID, next);
+  }
+
+  function setContractInput(key: string, value: string) {
+    const next: MapValue = { ...contractInputs };
+    if (value.trim()) next[key] = value;
+    else delete next[key];
+    setAnswer(CONTRACT_INPUTS_ID, next);
   }
 
   function toggleContractMatch(option: string) {
@@ -452,27 +487,33 @@ function TargetVerification({
               <thead>
                 <tr>
                   <th>항목</th>
-                  <th>KEITI 보유 정보</th>
+                  <th>{heldLabel}</th>
                   <th>정정 사항</th>
                 </tr>
               </thead>
               <tbody>
                 {fields.map((field) => {
-                  const heldValue = formatTargetFieldValue(targetFieldValue(target, "company", field.key, field.header), field.key);
+                  const rawValue = targetFieldValue(target, "company", field.key, field.header);
+                  const heldValue = formatTargetFieldValue(rawValue, field.key);
+                  const inputRequired = isFieldInputRequired(target, "company", field);
                   const correctionValue = String(corrections[field.key] ?? "");
                   return (
-                    <tr key={field.key}>
-                      <th scope="row">{field.label}</th>
-                      <td className="held-value">{heldValue}</td>
-                      <td>
+                    <tr key={field.key} id={verificationFieldId("company", field.key)}>
+                      <th scope="row">
+                        {field.label}
+                        {inputRequired && <span className="required">*</span>}
+                      </th>
+                      <td className="held-value" data-label={heldLabel}>{heldValue}</td>
+                      <td data-label="정정 사항">
                         {field.key === "size" ? (
                           <select
                             className="verification-input"
                             aria-label={`${field.label} 정정 사항`}
+                            aria-required={inputRequired}
                             value={correctionValue}
                             onChange={(event) => setCompanyCorrection(field.key, event.target.value)}
                           >
-                            <option value="">정정 없음</option>
+                            <option value="">{inputRequired ? "선택해 주세요" : "정정 없음"}</option>
                             <option value="중소">중소</option>
                             <option value="중견">중견</option>
                             <option value="대기업">대기업</option>
@@ -481,7 +522,8 @@ function TargetVerification({
                           <input
                             className="verification-input"
                             aria-label={`${field.label} 정정 사항`}
-                            placeholder="다른 경우에만 입력"
+                            aria-required={inputRequired}
+                            placeholder={correctionPlaceholder(config, rawValue)}
                             value={correctionValue}
                             onChange={(event) => setCompanyCorrection(field.key, event.target.value)}
                           />
@@ -493,7 +535,7 @@ function TargetVerification({
               </tbody>
             </table>
           </div>
-          <p className="verification-hint">보유정보와 동일한 항목은 정정 사항을 비워두시면 됩니다.</p>
+          <p className="verification-hint">{verificationHint(config)}</p>
         </div>
       )}
 
@@ -505,18 +547,34 @@ function TargetVerification({
               <thead>
                 <tr>
                   <th>항목</th>
-                  <th>KEITI 보유 정보</th>
+                  <th>{heldLabel}</th>
                 </tr>
               </thead>
               <tbody>
-                {fields.map((field) => (
-                  <tr key={field.key}>
-                    <th scope="row">{field.label}</th>
-                    <td className="held-value">
-                      {formatTargetFieldValue(targetFieldValue(target, "contract", field.key, field.header), field.key)}
-                    </td>
-                  </tr>
-                ))}
+                {fields.map((field) => {
+                  const inputRequired = isFieldInputRequired(target, "contract", field);
+                  return (
+                    <tr key={field.key} id={verificationFieldId("contract", field.key)}>
+                      <th scope="row">
+                        {field.label}
+                        {inputRequired && <span className="required">*</span>}
+                      </th>
+                      <td className="held-value" data-label={heldLabel}>
+                        {formatTargetFieldValue(targetFieldValue(target, "contract", field.key, field.header), field.key)}
+                        {inputRequired && (
+                          <input
+                            className="verification-input held-value-input"
+                            aria-label={`${field.label} 입력`}
+                            aria-required
+                            placeholder="정보를 입력해 주세요"
+                            value={String(contractInputs[field.key] ?? "")}
+                            onChange={(event) => setContractInput(field.key, event.target.value)}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -549,7 +607,17 @@ function TargetVerification({
   );
 }
 
-function scrollToPersonalizedProblem(source: "company" | "contract") {
+function verificationFieldId(source: "company" | "contract", fieldKey: string): string {
+  return `personalized-${source}-field-${fieldKey}`;
+}
+
+function scrollToPersonalizedProblem(source: "company" | "contract", fieldKey?: string) {
+  const row = fieldKey ? document.getElementById(verificationFieldId(source, fieldKey)) : null;
+  if (row) {
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.querySelector<HTMLElement>(".verification-input")?.focus({ preventScroll: true });
+    return;
+  }
   const id = source === "contract" ? "personalized-contract-verification" : "personalized-company-verification";
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
 }

@@ -67,7 +67,12 @@ export async function POST(request: Request) {
 
     const activePersonalizationSources = getVisibleSections(config, rawAnswers)
       .flatMap((section) => blocksForSection(config, section.id).map((block) => block.source));
-    const personalizedValidation = validatePersonalizedAnswers(config, rawAnswers, activePersonalizationSources);
+    const personalizedValidation = validatePersonalizedAnswers(
+      config,
+      rawAnswers,
+      activePersonalizationSources,
+      personalizedTarget || undefined
+    );
     if (!personalizedValidation.ok) return badRequest(personalizedValidation.message);
     const cleanAnswers = { ...personalizedValidation.answers, ...validation.answers };
 

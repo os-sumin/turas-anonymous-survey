@@ -4,9 +4,11 @@ import type { SurveyConfig, SurveyTargetSnapshot, UploadedFile } from "./types";
 import {
   COMPANY_CORRECTIONS_ID,
   CONTRACT_CORRECTION_ID,
+  CONTRACT_INPUTS_ID,
   CONTRACT_MATCH_ID,
   formatTargetFieldValue,
   getPersonalizationBlocks,
+  heldInfoExportLabel,
   targetFieldValue,
   visibleBlockFields
 } from "./personalization";
@@ -66,16 +68,21 @@ export async function buildSummaryWorkbook(
         sheet.addRow({
           section: companyBlock.title,
           question: field.label,
-          answer: `KEITI 보유: ${formatTargetFieldValue(targetFieldValue(record.target, "company", field.key, field.header), field.key)}\n정정: ${String(corrections[field.key] ?? "")}`
+          answer: `${heldInfoExportLabel(config)}: ${formatTargetFieldValue(targetFieldValue(record.target, "company", field.key, field.header), field.key)}\n정정: ${String(corrections[field.key] ?? "")}`
         }).alignment = { vertical: "top", wrapText: true };
       }
     }
     if (contractBlock) {
+      const inputSource = record.answers[CONTRACT_INPUTS_ID];
+      const inputs = inputSource && typeof inputSource === "object" && !Array.isArray(inputSource)
+        ? inputSource as Record<string, unknown>
+        : {};
       for (const field of visibleBlockFields(contractBlock)) {
+        const heldText = formatTargetFieldValue(targetFieldValue(record.target, "contract", field.key, field.header), field.key);
         sheet.addRow({
           section: contractBlock.title,
           question: field.label,
-          answer: formatTargetFieldValue(targetFieldValue(record.target, "contract", field.key, field.header), field.key)
+          answer: inputs[field.key] ? `${heldText}\n입력: ${String(inputs[field.key])}` : heldText
         }).alignment = { vertical: "top", wrapText: true };
       }
       sheet.addRow({

@@ -15,8 +15,10 @@ import type { UploadedFile } from "@/lib/types";
 import {
   COMPANY_CORRECTIONS_ID,
   CONTRACT_CORRECTION_ID,
+  CONTRACT_INPUTS_ID,
   CONTRACT_MATCH_ID,
   getPersonalizationBlocks,
+  heldInfoExportLabel,
   targetFieldValue,
   visibleBlockFields
 } from "@/lib/personalization";
@@ -24,6 +26,11 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+function contractInputs(answers: Record<string, unknown>): Record<string, unknown> {
+  const value = answers[CONTRACT_INPUTS_ID];
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
 
 /** 응답 전체를 엑셀(.xlsx)로 내려받기 */
 export async function GET(request: Request) {
@@ -53,6 +60,12 @@ export async function GET(request: Request) {
     const companyFields = companyBlock ? visibleBlockFields(companyBlock) : [];
     const contractFields = contractBlock ? visibleBlockFields(contractBlock) : [];
 
+    const heldLabel = heldInfoExportLabel(config);
+    // 필수 항목이거나, 필수였을 때 받은 입력값이 남아 있는 항목만 열을 만든다
+    const contractInputFields = contractFields.filter(
+      (field) => field.required || records.some((record) => Boolean(contractInputs(record.answers)[field.key]))
+    );
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "TURAS Survey";
     workbook.created = new Date();
@@ -68,7 +81,7 @@ export async function GET(request: Request) {
           { header: "과제ID", key: "projectId", width: 20 },
           { header: "계약ID", key: "contractId", width: 20 },
           ...companyFields.map((field) => ({
-            header: `KEITI 보유_${field.label}`,
+            header: `${heldLabel}_${field.label}`,
             key: `held_company_${field.key}`,
             width: 24
           })),
@@ -78,9 +91,14 @@ export async function GET(request: Request) {
             width: 24
           })),
           ...contractFields.map((field) => ({
-            header: `KEITI 보유_${field.label}`,
+            header: `${heldLabel}_${field.label}`,
             key: `held_contract_${field.key}`,
             width: field.key === "projectName" ? 40 : 24
+          })),
+          ...contractInputFields.map((field) => ({
+            header: `${contractBlock?.title || "계약정보"}_입력_${field.label}`,
+            key: `input_contract_${field.key}`,
+            width: 24
           })),
           ...(contractBlock
             ? [
@@ -136,6 +154,10 @@ export async function GET(request: Request) {
           : {};
       for (const field of companyFields) {
         row[`correction_${field.key}`] = String(correctionMap[field.key] ?? "");
+      }
+      const inputs = contractInputs(record.answers);
+      for (const field of contractInputFields) {
+        row[`input_contract_${field.key}`] = String(inputs[field.key] ?? "");
       }
       if (contractBlock) {
         row.contractMatch = formatAnswer(record.answers[CONTRACT_MATCH_ID]);
